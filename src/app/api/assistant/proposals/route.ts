@@ -4,6 +4,7 @@ import {
   applyAssistantProposal,
   dismissAssistantProposal,
 } from "@/lib/assistant/apply"
+import { toPublicProposalError } from "@/lib/assistant/errors"
 
 async function readBody(request: Request) {
   try {
@@ -37,7 +38,10 @@ export async function POST(request: Request) {
       : await dismissAssistantProposal({ userId: session.user.id, proposalId })
 
   if (!result.ok) {
-    return Response.json({ error: result.error }, { status: 409 })
+    return Response.json(
+      { error: toPublicProposalError(result.error, action) },
+      { status: 409 }
+    )
   }
 
   return Response.json(result)

@@ -10,6 +10,7 @@ import {
 } from "@/db/schemas"
 import { getAssistantAccess } from "@/lib/assistant/access"
 import { validateProposalArguments } from "@/lib/assistant/proposals"
+import { canTransitionProposal } from "@/lib/assistant/proposal-status"
 import { getUserProjectAccess } from "@/db/queries/project"
 import { recordActivity } from "@/lib/activity"
 import { clearTaskDateNotifications, createNotification } from "@/lib/notifications"
@@ -218,7 +219,7 @@ export async function applyAssistantProposal({
 }): Promise<ProposalResult> {
   const proposal = await loadProposalForUser(userId, proposalId)
   if (!proposal) return { ok: false, error: "Proposal not found." }
-  if (proposal.status !== "pending") {
+  if (!canTransitionProposal(proposal.status, "apply")) {
     return { ok: false, error: "This proposal is no longer pending." }
   }
 
@@ -233,7 +234,11 @@ export async function applyAssistantProposal({
     JSON.stringify(proposal.payload)
   )
   if (!validation.ok) {
-    return { ok: false, error: `This proposal is no longer valid: ${validation.error}` }
+    return {
+      ok: false,
+      error:
+        "This proposal is no longer valid. Ask the assistant to prepare an updated version.",
+    }
   }
 
   const payload = validation.payload
@@ -535,7 +540,7 @@ export async function dismissAssistantProposal({
 }): Promise<ProposalResult> {
   const proposal = await loadProposalForUser(userId, proposalId)
   if (!proposal) return { ok: false, error: "Proposal not found." }
-  if (proposal.status !== "pending") {
+  if (!canTransitionProposal(proposal.status, "dismiss")) {
     return { ok: false, error: "This proposal is no longer pending." }
   }
 

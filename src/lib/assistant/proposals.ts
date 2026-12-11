@@ -12,6 +12,10 @@ import {
   wouldCreateCycle,
 } from "@/lib/dependency-graph"
 import { planTaskBatch, TASK_BATCH_MAX_TASKS } from "@/lib/tasks/task-batch"
+import {
+  PROPOSAL_STATE_LIMIT,
+  type ProposalStateItem,
+} from "@/lib/assistant/proposal-state"
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"])
 const dateSchema = z
@@ -211,7 +215,7 @@ export async function validateProposalArguments(
 
   for (const taskId of fixedTaskIds) {
     if (!taskIdsInProject.has(taskId)) {
-      return error(`Task "${taskId}" is not in this project.`)
+      return error("A referenced task is not in this project.")
     }
   }
 
@@ -224,7 +228,7 @@ export async function validateProposalArguments(
   for (const taskId of addDependencyEndpoints) {
     if (createRefs.has(taskId)) continue
     if (!taskIdsInProject.has(taskId)) {
-      return error(`Task "${taskId}" is not in this project.`)
+      return error("A referenced task is not in this project.")
     }
   }
 
@@ -256,7 +260,7 @@ export async function validateProposalArguments(
           }
           continue
         }
-        return error(`"${item.title}" depends on an unknown task "${dependency}".`)
+        return error(`"${item.title}" depends on a task that isn't on the board.`)
       }
     }
   }
@@ -359,10 +363,10 @@ export async function validateProposalArguments(
     parts.push(`create ${create.length} task${create.length === 1 ? "" : "s"} (${joinTitles(create.map((item) => item.title))})`)
   }
   if (update?.length) {
-    parts.push(`update ${update.length} task${update.length === 1 ? "" : "s"} (${joinTitles(update.map((item) => titles.get(item.taskId) ?? item.taskId))})`)
+    parts.push(`update ${update.length} task${update.length === 1 ? "" : "s"} (${joinTitles(update.map((item) => titles.get(item.taskId) ?? "a task"))})`)
   }
   if (deleteItems?.length) {
-    parts.push(`delete ${deleteItems.length} task${deleteItems.length === 1 ? "" : "s"} (${joinTitles(deleteItems.map((item) => titles.get(item.taskId) ?? item.taskId))})`)
+    parts.push(`delete ${deleteItems.length} task${deleteItems.length === 1 ? "" : "s"} (${joinTitles(deleteItems.map((item) => titles.get(item.taskId) ?? "a task"))})`)
   }
   if (dependencies) {
     const added = dependencies.add?.length ?? 0
@@ -429,6 +433,25 @@ export async function createPendingProposal({
   }
 
   throw new Error("Could not store assistant proposal")
+}
+
+// Loads the newest proposals for the prompt's authoritative state block.
+export async function loadRecentProposals(
+  threadId: string,
+  limit = PROPOSAL_STATE_LIMIT
+): Promise<ProposalStateItem[]> {
+  const rows = await db.query.assistantProposal.findMany({
+    where: eq(assistantProposal.threadId, threadId),
+    columns: { payload: true, status: true, createdAt: true },
+    orderBy: (table, { desc }) => [desc(table.createdAt)],
+    limit,
+  })
+
+  return rows.map((row) => ({
+    summary: row.payload.summary?.trim() || "Board change",
+    status: row.status,
+    createdAt: row.createdAt,
+  }))
 }
 
 // Loads proposals for a set of assistant messages.

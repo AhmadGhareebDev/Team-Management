@@ -15,16 +15,14 @@ import {
   assistantProposalTool,
   createPendingProposal,
   loadProposalsForMessages,
+  loadRecentProposals,
   validateProposalArguments,
 } from "@/lib/assistant/proposals"
+import { toPublicProposalError } from "@/lib/assistant/errors"
+import { buildChatMessages } from "@/lib/assistant/messages"
 
 const ASSISTANT_MODEL = process.env.GROQ_MODEL ?? "openai/gpt-oss-120b"
 const MAX_MESSAGE_LENGTH = 4000
-
-type ChatMessage = {
-  role: "system" | "user" | "assistant"
-  content: string
-}
 
 async function getSessionUser() {
   const session = await auth.api.getSession({ headers: await headers() })
@@ -116,29 +114,29 @@ export async function POST(request: Request) {
     return Response.json({ error: "Forbidden" }, { status: 403 })
   }
 
+  const thread = await findOrCreateThread(user.id, projectId)
+  const recentProposals = await loadRecentProposals(thread.id)
+
   const systemPrompt = await buildSystemPrompt(
     projectId,
     user,
     ASSISTANT_MODEL,
-    assistantAccess
+    assistantAccess,
+    recentProposals
   )
   if (!systemPrompt) {
     return Response.json({ error: "Project not found" }, { status: 404 })
   }
 
-  const thread = await findOrCreateThread(user.id, projectId)
   const history = await loadThreadMessages(thread.id)
 
   await saveMessage({ threadId: thread.id, role: "user", content })
 
-  const messages: ChatMessage[] = [
-    { role: "system", content: systemPrompt },
-    ...history.map((item) => ({
-      role: item.role as "user" | "assistant",
-      content: item.content,
-    })),
-    { role: "user", content },
-  ]
+  const messages = buildChatMessages(
+    systemPrompt,
+    history.map((item) => ({ role: item.role, content: item.content })),
+    content
+  )
 
   const groq = new Groq({ apiKey: process.env.GROQ_API_KEY })
 
@@ -249,7 +247,7 @@ export async function POST(request: Request) {
                 controller.enqueue(encoder.encode(content))
               }
             } else {
-              const notice = `I couldn't prepare that proposal: ${validation.error}`
+              const notice = toPublicProposalError(validation.error)
               const content = fullText.trim()
                 ? `${fullText.trim()}\n\n${notice}`
                 : notice
